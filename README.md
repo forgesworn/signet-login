@@ -18,6 +18,8 @@ Published as `signet-login`.
 
 Returns a unified `SignetSigner` plus a signed kind-21236 auth proof your server can verify before granting privileges.
 
+**Needs:** A browser with Web Crypto, WebSocket and dialog support. Nostr relays only for remote or QR signers; a server only to verify the signed proof. No money.
+
 ## Install
 
 ```bash

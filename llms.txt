@@ -6,6 +6,8 @@
 > drop-in auth and signer-access SDK that puts all of them behind one
 > picker and one session shape.
 
+Needs: A browser with Web Crypto, WebSocket and dialog support. Nostr relays only for remote or QR signers; a server only to verify the signed proof. No money.
+
 Signet Access is for web apps that want a user to prove and keep a Nostr
 identity: games, tools, or anything that signs events or pays sats on the
 user's behalf. It shows one login picker for NIP-07 extensions, local or
