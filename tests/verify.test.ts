@@ -3,9 +3,9 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { schnorr } from '@noble/curves/secp256k1';
-import { sha256 } from '@noble/hashes/sha256';
-import { bytesToHex } from '@noble/hashes/utils';
+import { schnorr } from '@noble/curves/secp256k1.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 
 import { verifyLogin } from '../src/verify.js';
 import type { SignetAuthEvent } from '../src/types.js';
@@ -31,13 +31,13 @@ function makeAuthEvent(opts: {
   const content = opts.tamperContent ?? '';
   const serialised = JSON.stringify([0, pubkey, created_at, kind, tags, content]);
   const id = bytesToHex(sha256(new TextEncoder().encode(serialised)));
-  const sig = bytesToHex(schnorr.sign(id, opts.privKey));
+  const sig = bytesToHex(schnorr.sign(hexToBytes(id), opts.privKey));
 
   return { id, pubkey, kind: kind as 21236, created_at, tags, content, sig };
 }
 
 describe('verifyLogin', () => {
-  const privKey = schnorr.utils.randomPrivateKey();
+  const privKey = schnorr.utils.randomSecretKey();
   const challenge = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
   const origin = 'https://mygame.example';
 

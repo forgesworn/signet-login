@@ -21,6 +21,7 @@ import {
   clearPendingRedirectFromStorage,
 } from '../src/storage.js';
 import { makeAuthEvent } from './helpers/auth-event.js';
+import { secretDraws } from './helpers/entropy.js';
 import { STORAGE_KEYS, type SignetStorage } from '../src/types.js';
 
 const fakePubkey = 'a'.repeat(64);
@@ -306,7 +307,7 @@ describe('required custom custody', () => {
     const store: SignetStorage = { required: true, compareAndSetItem: async () => true, getItem: async () => { throw failure; }, setItem, removeItem: async () => {} };
     try {
       await expect(loadOrCreatePersistentClientSkFromStorage(store)).rejects.toBe(failure);
-      expect(random).not.toHaveBeenCalled(); expect(setItem).not.toHaveBeenCalled();
+      expect(secretDraws(random)).toHaveLength(0); expect(setItem).not.toHaveBeenCalled();
     } finally { random.mockRestore(); }
   });
   for (const invalid of ['', 'not-hex', '00'.repeat(32), 'ff'.repeat(32)]) it(`preserves an invalid existing client key without replacement: ${invalid.length ? invalid.slice(0, 6) : 'empty'}`, async () => {
@@ -315,7 +316,7 @@ describe('required custom custody', () => {
     const random = vi.spyOn(crypto, 'getRandomValues');
     try {
       await expect(loadOrCreatePersistentClientSkFromStorage(store)).rejects.toThrow('required-storage-invalid-client-key');
-      expect(random).not.toHaveBeenCalled(); expect(store.data.get(STORAGE_KEYS.clientSk)).toBe(invalid);
+      expect(secretDraws(random)).toHaveLength(0); expect(store.data.get(STORAGE_KEYS.clientSk)).toBe(invalid);
     } finally { random.mockRestore(); }
   });
   it('wipes the actual provisional key when native retention rejects', async () => {
@@ -323,7 +324,8 @@ describe('required custom custody', () => {
     const nativeRandom = crypto.getRandomValues.bind(crypto);
     const random = vi.spyOn(crypto, 'getRandomValues').mockImplementation(array => {
       const result = nativeRandom(array);
-      generated = array as Uint8Array; return result;
+      if ((array as Uint8Array).byteLength !== 16) generated = array as Uint8Array;
+      return result;
     });
     const store: SignetStorage = { required: true, compareAndSetItem: async () => { throw failure; }, getItem: async () => null, setItem: async () => { throw failure; }, removeItem: async () => {} };
     try {

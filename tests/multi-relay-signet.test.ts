@@ -12,7 +12,7 @@ vi.mock('signet-verify', async importOriginal => ({
   waitForAuthResponse: vi.fn(() => new Promise(() => { /* overridden per test */ })),
 }));
 
-import { bytesToHex } from '@noble/hashes/utils';
+import { bytesToHex } from '@noble/hashes/utils.js';
 import { waitForAuthResponse } from 'signet-verify';
 import { login } from '../src/signet-login.js';
 import { buildAuthRelayList, waitForAuthResponseOnRelays } from '../src/relay-wait.js';

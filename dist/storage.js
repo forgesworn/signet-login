@@ -5,7 +5,7 @@
  * with `signet:verify.*` or any future Signet SDK.
  */
 import { AUTH_FRESHNESS_WINDOW_SEC } from 'signet-verify';
-import { schnorr } from '@noble/curves/secp256k1';
+import { schnorr } from '@noble/curves/secp256k1.js';
 import { verifyLogin } from './verify.js';
 import { STORAGE_KEYS } from './types.js';
 function safeGet(key) {
