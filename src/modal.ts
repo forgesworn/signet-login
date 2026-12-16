@@ -789,6 +789,8 @@ async function runNip07Flow(
     handedOff = true;
     return { pubkey: signer.pubkey, signer, authEvent };
   } catch (err) {
+    // Stop the elapsed-time ticker first, or its next tick overwrites the error.
+    window.clearInterval(ticker);
     if (elapsedEl) {
       elapsedEl.textContent = `✗ ${err instanceof Error ? err.message : String(err)}`;
       elapsedEl.style.color = '#d04848';
