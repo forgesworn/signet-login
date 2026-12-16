@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.24.1 (2026-12-16)
+
+### Bug Fixes
+
+- keep NIP-07 errors on screen; move to vitest 5 (#100) (modal)
+
+
+
 ## 0.24.0 (2026-11-28)
 
 ### Features
