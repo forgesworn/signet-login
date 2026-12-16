@@ -109,6 +109,10 @@ describe('NIP-07 modal flow', () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(document.querySelector('#signet-login-nip07-elapsed')?.textContent)
       .toContain('nip07-get-public-key-timeout');
+    // The elapsed-time ticker must not overwrite the error while it is shown.
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(document.querySelector('#signet-login-nip07-elapsed')?.textContent)
+      .toContain('nip07-get-public-key-timeout');
 
     cancelNip07Flow();
     await expect(pending).resolves.toBeNull();
