@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.24.0 (2026-11-28)
+
+### Features
+
+- same-device Amber, Cambium hand-off and Android launch feedback (#93)
+
+
+
+## 0.23.2 (2026-11-18)
+
+### Bug Fixes
+
+- fence NIP-46 signing and encryption requests (#88)
+
+
+
+## 0.23.1 (2026-11-15)
+
+### Bug Fixes
+
+- use QR 0.2.0 for pairing codes (#85)
+
+
+
+## 0.23.0 (2026-11-14)
+
+### Features
+
+- own QR encoder from @forgesworn/qr
+
+
+
 ## 0.22.0 (2026-10-31)
 
 ### Features

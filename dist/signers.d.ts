@@ -71,6 +71,8 @@ interface Nip46SignerClient {
     nip44Encrypt(peerPubkey: string, plaintext: string): Promise<string>;
     nip44Decrypt(peerPubkey: string, ciphertext: string): Promise<string>;
     decryptNip44Guarded?(peerPubkey: string, ciphertext: string, current: () => boolean, websocketImplementation: typeof WebSocket): Promise<string>;
+    encryptNip44Guarded?(peerPubkey: string, plaintext: string, current: () => boolean, websocketImplementation: typeof WebSocket): Promise<string>;
+    signEventGuarded?(event: EventTemplate, current: () => boolean, websocketImplementation: typeof WebSocket): Promise<NostrEvent>;
     /**
      * Purpose-specific extension for Heartwood's Vennel rendezvous provision
      * operation. Keeping it here rather than exposing sendRequest prevents a
@@ -123,6 +125,7 @@ export declare class BunkerSignerImpl implements SignetSigner {
      */
     get reconnectBunkerUri(): string;
     signEvent(template: EventTemplate, boundary?: SignerEffectBoundary): Promise<NostrEvent>;
+    private signingTemplate;
     close(): Promise<void>;
 }
 /**
@@ -144,6 +147,8 @@ export declare function createBunkerSignerFromNostrConnect(input: {
     abortSignal?: AbortSignal;
     timeoutMs?: number;
     onStatus?: NostrConnectStatusHandler;
+    /** The relay subscription is ready to receive a connection approval. */
+    onPairingReady?: () => void;
     /** Show a NIP-46 auth challenge page (`auth_url`); without it such requests fail with `nip46-auth-required`. */
     onauth?: (url: string) => void;
     /** Per-request response deadline; defaults to 15 seconds. */
@@ -185,6 +190,8 @@ export declare function isSupportedPairingUri(value: string): boolean;
 export declare function createBunkerSigner(input: {
     uri: string;
     clientSecretKey?: Uint8Array;
+    /** Aborting closes the half-open signer and rejects with `bunker-connect-aborted`. */
+    abortSignal?: AbortSignal;
     /**
      * Show a NIP-46 auth challenge page (`auth_url`). The request then waits up
      * to five minutes for the signer's real reply. Without it, a signer that
@@ -283,6 +290,7 @@ export declare class DeferredBunkerSigner implements SignetSigner {
     bunkerUri?: string | undefined, 
     /** Stable client key — exposed so persistence keeps the same NIP-46 client pubkey. */
     clientSecretKey?: Uint8Array | undefined, optimisticCapabilities?: boolean);
+    private invokeGuardedNip46;
     private matchesBinding;
     private refuse;
     private invokeBound;

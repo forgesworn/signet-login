@@ -6,6 +6,8 @@
 > drop-in auth and signer-access SDK that puts all of them behind one
 > picker and one session shape.
 
+Needs: A browser with Web Crypto, WebSocket and dialog support. Nostr relays only for remote or QR signers; a server only to verify the signed proof. No money.
+
 Signet Access is for web apps that want a user to prove and keep a Nostr
 identity: games, tools, or anything that signs events or pays sats on the
 user's behalf. It shows one login picker for NIP-07 extensions, local or
@@ -13,6 +15,12 @@ remote Signet (QR/redirect), app-initiated NIP-46/NostrConnect, pasted
 bunker URIs, Android Amber (NIP-55), and an in-memory nsec/ncryptsec
 fallback, then returns a unified `SignetSigner` plus a signed kind-21236
 auth proof the server can verify.
+
+## ForgeSworn ecosystem
+
+- [ForgeSworn library guide](https://forgesworn.dev/llms.txt): Find related libraries, tools and integration guides by task and runtime.
+- [ForgeSworn on GitHub](https://github.com/forgesworn): Browse the organisation’s public repositories.
+- [Project source](https://github.com/forgesworn/signet-login): Canonical source repository, documentation and release information.
 
 ## Getting Started
 
@@ -59,6 +67,7 @@ A CDN IIFE build is also available; see the README's Install section.
 ## Optional
 
 - Full API and options reference: README.md
+- Android: `amberNostrConnect: true` shows a same-device Amber option over NIP-46 (live signer, default off); `'cambium'` in `methods` targets Cambium directly via NIP-55
 - Amber/NIP-55 policy: https://github.com/forgesworn/signet-login/blob/main/docs/amber-policy.md
 - Release process: https://github.com/forgesworn/signet-login/blob/main/docs/release-app.md
 - Changelog: https://github.com/forgesworn/signet-login/blob/main/CHANGELOG.md

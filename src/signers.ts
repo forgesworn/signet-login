@@ -15,11 +15,11 @@ import type {
   SignetSigner,
   SignerCapabilities,
   SignerEffectBoundary,
-  Nip46DecryptBoundary,
+  Nip46RequestBoundary,
   Nip07DiscoveryBoundary,
 } from './types.js';
 import { withProviderEffect } from './effects.js';
-import { publishNip46DecryptRequest } from './nip46-request-publication.js';
+import { publishNip46Request } from './nip46-request-publication.js';
 import { parseBunkerInput, type BunkerPointer } from 'nostr-tools/nip46';
 import { finalizeEvent, getPublicKey, verifyEvent } from 'nostr-tools/pure';
 import { NostrConnect } from 'nostr-tools/kinds';
@@ -263,6 +263,8 @@ interface Nip46SignerClient {
   nip44Encrypt(peerPubkey: string, plaintext: string): Promise<string>;
   nip44Decrypt(peerPubkey: string, ciphertext: string): Promise<string>;
   decryptNip44Guarded?(peerPubkey: string, ciphertext: string, current: () => boolean, websocketImplementation: typeof WebSocket): Promise<string>;
+  encryptNip44Guarded?(peerPubkey: string, plaintext: string, current: () => boolean, websocketImplementation: typeof WebSocket): Promise<string>;
+  signEventGuarded?(event: EventTemplate, current: () => boolean, websocketImplementation: typeof WebSocket): Promise<NostrEvent>;
   /**
    * Purpose-specific extension for Heartwood's Vennel rendezvous provision
    * operation. Keeping it here rather than exposing sendRequest prevents a
@@ -302,6 +304,13 @@ export function bunkerUriWithRelays(originalUri: string, pointer: { pubkey: stri
   return `bunker://${pointer.pubkey.toLowerCase()}?${params.toString()}`;
 }
 
+function withGuardedNip46<T>(boundary: Nip46RequestBoundary,
+  effect: (current: () => boolean, carrier: typeof WebSocket) => Promise<T>): Promise<T> {
+  const carrier = boundary.websocketImplementation;
+  return withProviderEffect(boundary, () => effect(
+    () => boundary.websocketImplementation === carrier && boundary.current(), carrier));
+}
+
 /** Wraps a NIP-46 client with our SignetSigner interface. */
 export class BunkerSignerImpl implements SignetSigner {
   readonly providerEffectBoundary = 1 as const;
@@ -327,13 +336,8 @@ export class BunkerSignerImpl implements SignetSigner {
       encrypt: (peer, pt, boundary) => withProviderEffect(boundary, () => bunker.nip44Encrypt(peer, pt)),
       decrypt: (peer, ct, boundary) => withProviderEffect(boundary, () => bunker.nip44Decrypt(peer, ct)),
     };
-    const guardedDecrypt = bunker.decryptNip44Guarded;
+    const guardedDecrypt = bunker.decryptNip44Guarded, guardedEncrypt = bunker.encryptNip44Guarded, guardedSign = bunker.signEventGuarded;
     this.nip46 = {
-      ...(typeof guardedDecrypt === 'function' ? { decryptNip44Guarded: (peer: string, ciphertext: string, boundary: Nip46DecryptBoundary) => {
-        const carrier = boundary.websocketImplementation;
-        return withProviderEffect(boundary, () => guardedDecrypt.call(bunker, peer, ciphertext,
-          () => boundary.websocketImplementation === carrier && boundary.current(), carrier));
-      } } : {}),
       ping: () => bunker.ping(),
       switchRelays: () => bunker.switchRelays(),
       logout: () => bunker.logout(),
@@ -343,6 +347,14 @@ export class BunkerSignerImpl implements SignetSigner {
         if (!Number.isSafeInteger(expiresAt) || expiresAt < 0) throw new Error('invalid-rendezvous-expiry');
         return bunker.provisionRendezvous(getPublicKey(this.clientSecretKey), index, base64UrlNoPad(nonce), expiresAt);
       },
+    };
+    if (typeof guardedDecrypt === 'function') this.nip46.decryptNip44Guarded = (peer, ciphertext, boundary) =>
+      withGuardedNip46(boundary, (current, carrier) => guardedDecrypt.call(bunker, peer, ciphertext, current, carrier));
+    if (typeof guardedEncrypt === 'function') this.nip46.encryptNip44Guarded = (peer, plaintext, boundary) =>
+      withGuardedNip46(boundary, (current, carrier) => guardedEncrypt.call(bunker, peer, plaintext, current, carrier));
+    if (typeof guardedSign === 'function') this.nip46.signEventGuarded = (template, boundary) => {
+      const filled = this.signingTemplate(template);
+      return withGuardedNip46(boundary, (current, carrier) => guardedSign.call(bunker, filled, current, carrier));
     };
   }
 
@@ -361,6 +373,11 @@ export class BunkerSignerImpl implements SignetSigner {
   }
 
   async signEvent(template: EventTemplate, boundary?: SignerEffectBoundary): Promise<NostrEvent> {
+    const filled = this.signingTemplate(template);
+    return withProviderEffect(boundary, () => this.bunker.signEvent(filled));
+  }
+
+  private signingTemplate(template: EventTemplate): EventTemplate {
     // Build the event for the bunker to sign. SET pubkey to the signer's own key
     // rather than stripping it: some signers (e.g. Signet mobile) sign the event
     // as-given and don't fill pubkey themselves, returning `pubkey:""` — which
@@ -376,8 +393,7 @@ export class BunkerSignerImpl implements SignetSigner {
       created_at: rest.created_at ?? Math.floor(Date.now() / 1000),
       tags: (rest.tags ?? []).map(tag => [...tag]),
     };
-    const verified = await withProviderEffect(boundary, () => this.bunker.signEvent(filled));
-    return verified as NostrEvent;
+    return filled;
   }
 
   async close(): Promise<void> {
@@ -497,24 +513,25 @@ function retryableNip46PublishFailure(error: unknown): boolean {
     || error === 'connection failure: connection failed';
 }
 
+function parseNostrConnectUri(uri: string): { pubkey: string; params: URLSearchParams } {
+  // Chrome 124 leaves URL.hostname empty for nostrconnect:// URIs.
+  const match = /^nostrconnect:\/\/([0-9a-f]{64})\/?(?:\?([^#]*))?$/i.exec(uri.trim());
+  if (!match) throw new Error('invalid-nostrconnect-uri');
+  return { pubkey: match[1].toLowerCase(), params: new URLSearchParams(match[2]) };
+}
+
 function parseNostrConnectUriForClient(uri: string, clientPubkey: string): {
   relays: string[];
   secret: string;
 } {
-  let parsed: URL;
-  try {
-    parsed = new URL(uri);
-  } catch {
-    throw new Error('invalid-nostrconnect-uri');
-  }
-  if (parsed.protocol !== 'nostrconnect:') throw new Error('invalid-nostrconnect-uri');
-  if (parsed.hostname.toLowerCase() !== clientPubkey.toLowerCase()) throw new Error('nostrconnect-client-pubkey-mismatch');
-  const relays = parsed.searchParams.getAll('relay').map(relay => relay.trim()).filter(Boolean);
+  const { pubkey, params } = parseNostrConnectUri(uri);
+  if (pubkey !== clientPubkey.toLowerCase()) throw new Error('nostrconnect-client-pubkey-mismatch');
+  const relays = params.getAll('relay').map(relay => relay.trim()).filter(Boolean);
   if (relays.length === 0) throw new Error('relay-url-required');
   for (const relayUrl of relays) {
     if (!/^wss?:\/\//.test(relayUrl)) throw new Error('invalid-relay-url');
   }
-  const secret = parsed.searchParams.get('secret');
+  const secret = params.get('secret');
   if (!secret) throw new Error('nostrconnect-secret-required');
   return {
     relays: Array.from(new Set(relays)),
@@ -528,6 +545,7 @@ async function waitForNostrConnectApproval(input: {
   abortSignal?: AbortSignal;
   timeoutMs?: number;
   onStatus?: NostrConnectStatusHandler;
+  onPairingReady?: () => void;
 }): Promise<{ signerPubkey: string; relays: string[]; secret: string }> {
   const clientPubkey = getPublicKey(input.clientSecretKey);
   const { relays, secret } = parseNostrConnectUriForClient(input.uri, clientPubkey);
@@ -607,6 +625,13 @@ async function waitForNostrConnectApproval(input: {
       {
         maxWait: NIP46_REQUEST_TIMEOUT_MS,
         abort: input.abortSignal,
+        oneose() {
+          // The pool also reports end-of-stored-events on close. Check after
+          // its close handler so a failed subscription cannot launch a signer.
+          queueMicrotask(() => {
+            if (!settled && [...pool.listConnectionStatus().values()].some(Boolean)) input.onPairingReady?.();
+          });
+        },
         onevent(event) {
           const signerPubkey = /^[0-9a-f]{64}$/i.test(event.pubkey) ? event.pubkey.toLowerCase() : undefined;
           if (signerPubkey) {
@@ -754,7 +779,7 @@ class RobustBunkerClient implements Nip46SignerClient {
       if (!listener) return;
       if (listener.current && !listener.current()) {
         clearTimeout(listener.timer); this.listeners.delete(response.id);
-        listener.reject(new Error('nip46-decrypt-no-longer-current')); return;
+        listener.reject(new Error('nip46-request-no-longer-current')); return;
       }
       if (response.result === 'auth_url') {
         this.handleAuthChallenge(response.id, listener, response.error);
@@ -780,7 +805,7 @@ class RobustBunkerClient implements Nip46SignerClient {
         });
         listener.reject(err);
       } else {
-        if (listener.current && !listener.current()) listener.reject(new Error('nip46-decrypt-no-longer-current'));
+        if (listener.current && !listener.current()) listener.reject(new Error('nip46-request-no-longer-current'));
         else listener.resolve(response.result ?? '');
       }
     } catch {
@@ -807,7 +832,7 @@ class RobustBunkerClient implements Nip46SignerClient {
       this.emit({ type: 'error', phase: 'response', method: listener.method, requestId: id, message, error: err });
       listener.reject(err);
     };
-    if (listener.current && !listener.current()) { fail('nip46-decrypt-no-longer-current'); return; }
+    if (listener.current && !listener.current()) { fail('nip46-request-no-longer-current'); return; }
     let url: URL;
     try {
       url = new URL(rawUrl ?? '');
@@ -829,9 +854,9 @@ class RobustBunkerClient implements Nip46SignerClient {
     listener.timer = setTimeout(() => {
       fail(`nip46-${listener.method}-auth-timeout`);
     }, NIP46_PAIRING_WAIT_MS);
-    if (listener.current && !listener.current()) { fail('nip46-decrypt-no-longer-current'); return; }
+    if (listener.current && !listener.current()) { fail('nip46-request-no-longer-current'); return; }
     this.emit({ type: 'auth-url', phase: 'response', method: listener.method, requestId: id, authUrl: url.href });
-    if (listener.current && !listener.current()) { fail('nip46-decrypt-no-longer-current'); return; }
+    if (listener.current && !listener.current()) { fail('nip46-request-no-longer-current'); return; }
     try {
       this.onauth(url.href);
     } catch {
@@ -840,7 +865,7 @@ class RobustBunkerClient implements Nip46SignerClient {
   }
 
   private async sendRequest(method: string, params: unknown[], current?: () => boolean, websocketImplementation?: typeof WebSocket): Promise<string> {
-    if (current && !current()) throw new Error('nip46-decrypt-no-longer-current');
+    if (current && !current()) throw new Error('nip46-request-no-longer-current');
     const requestRelays = current ? [...this.relays] : undefined;
     if (this.closed) throw new Error('this signer is not open anymore, create a new one');
     this.setupSubscription();
@@ -880,7 +905,7 @@ class RobustBunkerClient implements Nip46SignerClient {
       const listener = this.listeners.get(id);
       if (!listener) return;
       clearTimeout(listener.timer); this.listeners.delete(id);
-      listener.reject(new Error('nip46-decrypt-no-longer-current'));
+      listener.reject(new Error('nip46-request-no-longer-current'));
     }, 25);
     this.emit({
       type: 'request-sent',
@@ -890,10 +915,9 @@ class RobustBunkerClient implements Nip46SignerClient {
     });
 
     const permitted = () => this.listeners.has(id) && authority();
-    // The guarded receive path cannot reach the retrying shared publisher.
-    // All old methods retain their original publication/retry behaviour.
+    // A guarded request owns a bounded carrier with no queued retries.
     const publication = (current
-      ? publishNip46DecryptRequest(event, requestRelays!, permitted, this.requestTimeoutMs, websocketImplementation!)
+      ? publishNip46Request(event, requestRelays!, permitted, this.requestTimeoutMs, websocketImplementation!)
       : this.publishRequest(event))
       .catch(() => {
         const listener = this.listeners.get(id);
@@ -915,7 +939,7 @@ class RobustBunkerClient implements Nip46SignerClient {
     if (!current) return response;
     try {
       const result = await response;
-      if (!authority()) throw new Error('nip46-decrypt-no-longer-current');
+      if (!authority()) throw new Error('nip46-request-no-longer-current');
       return result;
     } finally {
       // Listener removal on response/refusal/timeout/close revokes the wire
@@ -943,8 +967,8 @@ class RobustBunkerClient implements Nip46SignerClient {
     return this.cachedPubkey;
   }
 
-  async signEvent(event: EventTemplate): Promise<NostrEvent> {
-    const signed = JSON.parse(await this.sendRequest('sign_event', [JSON.stringify(event)])) as NostrEvent;
+  async signEvent(event: EventTemplate, current?: () => boolean, websocketImplementation?: typeof WebSocket): Promise<NostrEvent> {
+    const signed = JSON.parse(await this.sendRequest('sign_event', [JSON.stringify(event)], current, websocketImplementation)) as NostrEvent;
     if (!verifyEvent(signed)) throw new Error(`event returned from bunker is improperly signed: ${JSON.stringify(signed)}`);
     return signed;
   }
@@ -967,6 +991,14 @@ class RobustBunkerClient implements Nip46SignerClient {
 
   async decryptNip44Guarded(peerPubkey: string, ciphertext: string, current: () => boolean, websocketImplementation: typeof WebSocket): Promise<string> {
     return this.sendRequest('nip44_decrypt', [peerPubkey, ciphertext], current, websocketImplementation);
+  }
+
+  async encryptNip44Guarded(peerPubkey: string, plaintext: string, current: () => boolean, websocketImplementation: typeof WebSocket): Promise<string> {
+    return this.sendRequest('nip44_encrypt', [peerPubkey, plaintext], current, websocketImplementation);
+  }
+
+  async signEventGuarded(event: EventTemplate, current: () => boolean, websocketImplementation: typeof WebSocket): Promise<NostrEvent> {
+    return this.signEvent(event, current, websocketImplementation);
   }
 
   async provisionRendezvous(targetDevicePubkey: string, index: number, nonce: string, expiresAt: number): Promise<string> {
@@ -1044,6 +1076,8 @@ export async function createBunkerSignerFromNostrConnect(input: {
   abortSignal?: AbortSignal;
   timeoutMs?: number;
   onStatus?: NostrConnectStatusHandler;
+  /** The relay subscription is ready to receive a connection approval. */
+  onPairingReady?: () => void;
   /** Show a NIP-46 auth challenge page (`auth_url`); without it such requests fail with `nip46-auth-required`. */
   onauth?: (url: string) => void;
   /** Per-request response deadline; defaults to 15 seconds. */
@@ -1058,6 +1092,7 @@ export async function createBunkerSignerFromNostrConnect(input: {
     abortSignal,
     timeoutMs,
     onStatus,
+    onPairingReady: input.onPairingReady,
   });
   if (!/^[0-9a-f]{64}$/i.test(signerPubkey)) throw new Error('invalid-pubkey-from-bunker');
 
@@ -1067,14 +1102,7 @@ export async function createBunkerSignerFromNostrConnect(input: {
     relays,
     secret,
   }, onStatus, input.requestTimeoutMs, undefined, input.onauth);
-  let pubkey: string;
-  try {
-    pubkey = await bunker.getPublicKey();
-    await bestEffortSwitchRelays(bunker);
-  } catch (err) {
-    await bunker.close().catch(() => {});
-    throw err;
-  }
+  const pubkey = await finishBunkerHandshake(bunker, () => bunker.getPublicKey(), abortSignal);
   return new BunkerSignerImpl(pubkey.toLowerCase(), bunker, normalizedBunkerUri, clientSecretKey);
 }
 
@@ -1121,21 +1149,14 @@ export function buildNostrConnectUri(input: {
  */
 export function buildBunkerUriFromNostrConnectUri(nostrConnectUri: string, signerPubkeyHex: string): string {
   if (!/^[0-9a-f]{64}$/i.test(signerPubkeyHex)) throw new Error('invalid-signer-pubkey');
-  let parsed: URL;
-  try {
-    parsed = new URL(nostrConnectUri);
-  } catch {
-    throw new Error('invalid-nostrconnect-uri');
-  }
-  if (parsed.protocol !== 'nostrconnect:') throw new Error('invalid-nostrconnect-uri');
-
-  const relays = parsed.searchParams.getAll('relay').map(relay => relay.trim()).filter(Boolean);
+  const { params: invitation } = parseNostrConnectUri(nostrConnectUri);
+  const relays = invitation.getAll('relay').map(relay => relay.trim()).filter(Boolean);
   if (relays.length === 0) throw new Error('relay-url-required');
   for (const relayUrl of relays) {
     if (!/^wss?:\/\//.test(relayUrl)) throw new Error('invalid-relay-url');
   }
 
-  const secret = parsed.searchParams.get('secret');
+  const secret = invitation.get('secret');
   const params = new URLSearchParams();
   for (const relayUrl of relays) params.append('relay', relayUrl);
   if (secret) params.set('secret', secret);
@@ -1160,22 +1181,17 @@ export function isSupportedPairingUri(value: string): boolean {
  * settles when a matching response arrives on the subscription. If the remote
  * signer never replies (relay unreachable, or the bunker server is already gone
  * — e.g. signet-app's in-page NIP-46 server after a same-tab redirect navigated
- * it away), `connect()`/`getPublicKey()` hang forever. On timeout we close the
- * half-open signer (releasing its relay subscription) and reject so the caller
- * can fall back. `Promise.race` keeps a rejection handler attached to `p`, so a
- * late rejection from the abandoned handshake won't surface as unhandled.
+ * it away), `connect()`/`getPublicKey()` may take longer than the caller can
+ * wait. On timeout `finishBunkerHandshake` closes the half-open signer and
+ * releases its relay subscription before the caller falls back.
  */
 async function raceBunkerHandshake<T>(
   p: Promise<T>,
   ms: number,
-  bunker: { close: () => Promise<void> },
 ): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      void bunker.close().catch(() => {});
-      reject(new Error('bunker-connect-timeout'));
-    }, ms);
+    timer = setTimeout(() => reject(new Error('bunker-connect-timeout')), ms);
   });
   try {
     return await Promise.race([p, timeout]);
@@ -1203,6 +1219,28 @@ async function bestEffortSwitchRelays(
   }
 }
 
+async function finishBunkerHandshake(
+  bunker: RobustBunkerClient,
+  handshake: () => Promise<string>,
+  abortSignal?: AbortSignal,
+): Promise<string> {
+  const abort = (): void => { void bunker.close().catch(() => {}); };
+  try {
+    if (abortSignal?.aborted) throw new Error('bunker-connect-aborted');
+    abortSignal?.addEventListener('abort', abort, { once: true });
+    const pubkey = await handshake();
+    if (!/^[0-9a-f]{64}$/i.test(pubkey)) throw new Error('invalid-pubkey-from-bunker');
+    await bestEffortSwitchRelays(bunker);
+    if (abortSignal?.aborted) throw new Error('bunker-connect-aborted');
+    return pubkey;
+  } catch (error) {
+    await bunker.close().catch(() => {});
+    throw error;
+  } finally {
+    abortSignal?.removeEventListener('abort', abort);
+  }
+}
+
 /**
  * Connect a bunker session from a `bunker://` URI or NIP-05 identifier. Pass
  * `clientSecretKey` to bind a stable client pubkey the signer can auto-approve
@@ -1213,6 +1251,8 @@ async function bestEffortSwitchRelays(
 export async function createBunkerSigner(input: {
   uri: string;
   clientSecretKey?: Uint8Array;
+  /** Aborting closes the half-open signer and rejects with `bunker-connect-aborted`. */
+  abortSignal?: AbortSignal;
   /**
    * Show a NIP-46 auth challenge page (`auth_url`). The request then waits up
    * to five minutes for the signer's real reply. Without it, a signer that
@@ -1246,24 +1286,15 @@ export async function createBunkerSigner(input: {
   if (sk.length !== 32) throw new Error('invalid-client-secret-key');
 
   const bunker = new RobustBunkerClient(sk, pointer, input.onStatus, input.requestTimeoutMs, { name: input.appName, url: input.appUrl }, input.onauth);
-  const handshake = (async (): Promise<string> => {
-    await bunker.connect();
-    return bunker.getPublicKey();
-  })();
-  let pubkey: string;
-  try {
-    pubkey = input.timeoutMs && input.timeoutMs > 0
-      ? await raceBunkerHandshake(handshake, input.timeoutMs, bunker)
-      : await handshake;
-  } catch (err) {
-    await bunker.close().catch(() => {});
-    throw err;
-  }
-  if (!/^[0-9a-f]{64}$/i.test(pubkey)) {
-    await bunker.close().catch(() => {});
-    throw new Error('invalid-pubkey-from-bunker');
-  }
-  await bestEffortSwitchRelays(bunker);
+  const pubkey = await finishBunkerHandshake(bunker, () => {
+    const handshake = (async (): Promise<string> => {
+      await bunker.connect();
+      return bunker.getPublicKey();
+    })();
+    return input.timeoutMs && input.timeoutMs > 0
+      ? raceBunkerHandshake(handshake, input.timeoutMs)
+      : handshake;
+  }, input.abortSignal);
 
   return new BunkerSignerImpl(pubkey.toLowerCase(), bunker, trimmed, sk);
 }
@@ -1441,17 +1472,19 @@ export class DeferredBunkerSigner implements SignetSigner {
       decrypt: async (peer, ct, boundary) => { const signer = await this.live(boundary); return this.invokeBound(signer, boundary, guarded => signer.nip44!.decrypt(peer, ct, guarded)); },
     };
     this.nip46 = {
-      decryptNip44Guarded: async (peer, ciphertext, boundary) => {
-        const carrier = boundary.websocketImplementation;
-        if (!boundary.current()) throw new Error('nip46-decrypt-no-longer-current');
-        const signer = await this.live(boundary);
-        const crypt = signer.nip46, decrypt = crypt?.decryptNip44Guarded;
-        if (!decrypt) throw new Error('nip46-guarded-decrypt-unavailable');
-        const current = () => !this.#closed && !this.#refusal && this.matchesBinding(signer) && boundary.websocketImplementation === carrier && boundary.current();
-        if (!current()) throw new Error('nip46-decrypt-no-longer-current');
-        return this.invokeBound(signer, boundary, guarded => {
-          if (!guarded) throw new Error('nip46-guarded-decrypt-unavailable');
-          return decrypt.call(crypt, peer, ciphertext, { ...guarded, current, websocketImplementation: carrier });
+      decryptNip44Guarded: (peer, ciphertext, boundary) => this.invokeGuardedNip46(boundary, (nip46, guarded) => {
+        if (!nip46.decryptNip44Guarded) throw new Error('nip46-guarded-decrypt-unavailable');
+        return nip46.decryptNip44Guarded(peer, ciphertext, guarded);
+      }),
+      encryptNip44Guarded: (peer, plaintext, boundary) => this.invokeGuardedNip46(boundary, (nip46, guarded) => {
+        if (!nip46.encryptNip44Guarded) throw new Error('nip46-guarded-encrypt-unavailable');
+        return nip46.encryptNip44Guarded(peer, plaintext, guarded);
+      }),
+      signEventGuarded: (template, boundary) => {
+        const captured = { ...template, tags: (template.tags ?? []).map(tag => [...tag]) };
+        return this.invokeGuardedNip46(boundary, (nip46, guarded) => {
+          if (!nip46.signEventGuarded) throw new Error('nip46-guarded-sign-unavailable');
+          return nip46.signEventGuarded(captured, guarded);
         });
       },
       ping: async () => (await this.live()).nip46!.ping(),
@@ -1459,6 +1492,20 @@ export class DeferredBunkerSigner implements SignetSigner {
       logout: async () => (await this.live()).nip46!.logout(),
       provisionRendezvous: async (index, nonce, expiresAt) => (await this.live()).nip46!.provisionRendezvous(index, nonce, expiresAt),
     };
+  }
+
+  private async invokeGuardedNip46<T>(boundary: Nip46RequestBoundary,
+    invoke: (nip46: NonNullable<SignetSigner['nip46']>, guarded: Nip46RequestBoundary) => Promise<T>): Promise<T> {
+    const carrier = boundary.websocketImplementation;
+    if (!boundary.current()) throw new Error('nip46-request-no-longer-current');
+    const signer = await this.live(boundary);
+    const current = () => !this.#closed && !this.#refusal && this.matchesBinding(signer) &&
+      boundary.websocketImplementation === carrier && boundary.current();
+    if (!current()) throw new Error('nip46-request-no-longer-current');
+    return this.invokeBound(signer, boundary, guarded => {
+      if (!guarded || !signer.nip46) throw new Error('nip46-guarded-request-unavailable');
+      return invoke(signer.nip46, { ...guarded, current, websocketImplementation: carrier });
+    });
   }
 
   private matchesBinding(signer: BunkerSignerImpl): boolean {
