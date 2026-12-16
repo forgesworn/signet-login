@@ -9,6 +9,7 @@ import { loadSessionFromStorage, saveSessionToStorage, clearSessionFromStorage, 
 import { startRedirect } from '../src/redirect.js';
 import { STORAGE_KEYS, type SignetStorage } from '../src/types.js';
 import { makeAuthEvent, callbackSearchForAuthEvent } from './helpers/auth-event.js';
+import { secretDraws } from './helpers/entropy.js';
 const challenge = 'a'.repeat(64);
 function store() {
   const data = new Map<string, string>();
@@ -102,7 +103,7 @@ describe('required pending records and cleanup', () => {
     await expect(loadPendingRedirectFromStorage(adapter)).rejects.toThrow('invalid-pending-redirect');
     await expect(relay(adapter)).rejects.toThrow('invalid-pending-relay');
     await expect(savePendingRedirectToStorage({challenge, origin:window.location.origin, appName:'Test', createdAt:Date.now()},adapter)).rejects.toThrow('invalid-pending-redirect');
-    expect(random).not.toHaveBeenCalled(); expect(adapter.setItem).not.toHaveBeenCalled(); expect(adapter.removeItem).not.toHaveBeenCalled(); expect(data.get(STORAGE_KEYS.pendingRelayAuth)).toBe(raw); expect(data.get(STORAGE_KEYS.pendingRedirect)).toBe(raw);
+    expect(secretDraws(random)).toHaveLength(0); expect(adapter.setItem).not.toHaveBeenCalled(); expect(adapter.removeItem).not.toHaveBeenCalled(); expect(data.get(STORAGE_KEYS.pendingRelayAuth)).toBe(raw); expect(data.get(STORAGE_KEYS.pendingRedirect)).toBe(raw);
   });
   it('holds a zero-scalar pending relay key and a different existing request binding', async () => {
     const {adapter,data}=store(); const record={challenge,origin:window.location.origin,appName:'Test',relayUrl:'wss://relay.test',sessionSkHex:'00'.repeat(32),issuedAt:Math.floor(Date.now()/1000)};
@@ -156,7 +157,7 @@ describe('required pending records and cleanup', () => {
   });
   it('waits for expired-state deletion before any replacement can be generated',async()=>{
     const {adapter,data}=store(),receipt=deferred();data.set(STORAGE_KEYS.pendingRelayAuth,JSON.stringify({challenge,origin:window.location.origin,appName:'Test',relayUrl:'wss://relay.test',sessionSkHex:'03'.repeat(32),issuedAt:Math.floor(Date.now()/1000)-400}));holdDeletion(adapter,receipt);
-    const random=vi.spyOn(crypto,'getRandomValues');const pending=relay(adapter);const outcome=expect(pending).rejects.toThrow('held');await vi.waitFor(()=>expect(deletions(adapter)).toHaveLength(1));expect(random).not.toHaveBeenCalled();receipt.no(new Error('held'));await outcome;expect(random).not.toHaveBeenCalled();expect(adapter.setItem).not.toHaveBeenCalled();
+    const random=vi.spyOn(crypto,'getRandomValues');const pending=relay(adapter);const outcome=expect(pending).rejects.toThrow('held');await vi.waitFor(()=>expect(deletions(adapter)).toHaveLength(1));expect(secretDraws(random)).toHaveLength(0);receipt.no(new Error('held'));await outcome;expect(secretDraws(random)).toHaveLength(0);expect(adapter.setItem).not.toHaveBeenCalled();
   });
 });
 

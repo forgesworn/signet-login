@@ -1,6 +1,6 @@
-import { schnorr } from '@noble/curves/secp256k1';
-import { sha256 } from '@noble/hashes/sha256';
-import { bytesToHex } from '@noble/hashes/utils';
+import { schnorr } from '@noble/curves/secp256k1.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 
 import type { SignetAuthEvent } from '../../src/types.js';
 
@@ -27,7 +27,7 @@ export function makeAuthEvent(opts: {
   const content = '';
   const serialised = JSON.stringify([0, pubkey, created_at, 21236, tags, content]);
   const id = bytesToHex(sha256(new TextEncoder().encode(serialised)));
-  const sig = bytesToHex(schnorr.sign(id, privKey));
+  const sig = bytesToHex(schnorr.sign(hexToBytes(id), privKey));
 
   return {
     id,

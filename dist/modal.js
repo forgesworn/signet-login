@@ -12,8 +12,8 @@ import { loadOrCreatePersistentClientSkFromStorage, savePendingRelayAuth, loadPe
 import { assertValidLoginAuthEvent } from './verify.js';
 import { remainingSeconds, formatRemaining } from './countdown.js';
 import { buildAuthRelayList, waitForAuthResponseOnRelays } from './relay-wait.js';
-import { schnorr } from '@noble/curves/secp256k1';
-import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
+import { schnorr } from '@noble/curves/secp256k1.js';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { drawCanvas, encode } from '@forgesworn/qr';
 import jsQR from 'jsqr';
 const QR_BUNKER_CONNECT_TIMEOUT_MS = 8000;
@@ -739,7 +739,7 @@ async function runRedirectFlow(refs, opts, flowOpts = {}) {
         ? resumed
         : null;
     const challenge = reusable ? reusable.challenge : opts.challenge;
-    const sessionPrivKey = reusable ? hexToBytes(reusable.sessionSkHex) : schnorr.utils.randomPrivateKey();
+    const sessionPrivKey = reusable ? hexToBytes(reusable.sessionSkHex) : schnorr.utils.randomSecretKey();
     const sessionPubkey = bytesToHex(schnorr.getPublicKey(sessionPrivKey));
     // THE anchor. It is also the `t=` the signer enforces its five-minute window
     // against, so the consumer's wait and the signer's check measure one clock —
@@ -1257,7 +1257,7 @@ async function runNostrConnectFlow(refs, opts, aborted) {
         return null;
     }
     const clientPubkey = bytesToHex(schnorr.getPublicKey(sk));
-    const secret = bytesToHex(schnorr.utils.randomPrivateKey()).slice(0, 32);
+    const secret = bytesToHex(schnorr.utils.randomSecretKey()).slice(0, 32);
     const uri = buildNostrConnectUri({
         clientPubkeyHex: clientPubkey,
         relayUrls: opts.relayUrls,
