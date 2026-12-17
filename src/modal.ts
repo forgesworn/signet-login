@@ -25,7 +25,11 @@ import { buildAuthRelayList, waitForAuthResponseOnRelays } from './relay-wait.js
 import { schnorr } from '@noble/curves/secp256k1.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { drawCanvas, encode, type ErrorCorrection } from '@forgesworn/qr';
-import jsQR from 'jsqr';
+import { start, type Camera } from '@forgesworn/qr/camera';
+
+// The standalone script has no module URL. Its build embeds the same
+// packaged reader so a pairing page never has to supply a second asset.
+declare const __SIGNET_QR_WASM__: string | undefined;
 
 /**
  * Picker tokens.
@@ -393,16 +397,13 @@ async function startCameraQrScanner(input: {
   if (!canUseCameraQrScanner()) throw new Error('camera-unavailable');
 
   let stopped = false;
-  let frame = 0;
-  let stream: MediaStream | null = null;
+  let camera: Camera | undefined;
   const video = document.createElement('video');
-  const canvas = document.createElement('canvas');
   const stopBtn = document.createElement('button');
 
   video.muted = true;
   video.playsInline = true;
   video.style.cssText = 'display:block;width:100%;max-height:240px;object-fit:cover;border-radius:8px;background:#000;margin:0 0 8px;';
-  canvas.style.display = 'none';
   stopBtn.type = 'button';
   stopBtn.dataset.action = 'stop-scan';
   stopBtn.textContent = 'Stop scan';
@@ -411,10 +412,7 @@ async function startCameraQrScanner(input: {
   const stop = (): void => {
     if (stopped) return;
     stopped = true;
-    if (frame) cancelAnimationFrame(frame);
-    if (stream) {
-      for (const track of stream.getTracks()) track.stop();
-    }
+    camera?.stop();
     container.hidden = true;
     container.replaceChildren();
   };
@@ -428,58 +426,40 @@ async function startCameraQrScanner(input: {
   });
 
   container.hidden = false;
-  container.replaceChildren(video, canvas, stopBtn);
+  container.replaceChildren(video, stopBtn);
   if (status) {
     status.textContent = 'Point your camera at a QR code...';
     status.style.color = '';
   }
 
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: { ideal: 'environment' } },
-    });
-    video.srcObject = stream;
-    await video.play();
-  } catch (err) {
-    stop();
-    throw err;
-  }
-
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) {
-    stop();
-    throw new Error('canvas-unavailable');
-  }
-
-  const tick = (): void => {
-    if (stopped) return;
-    if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth > 0 && video.videoHeight > 0) {
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      const code = jsQR(image.data, image.width, image.height, { inversionAttempts: 'attemptBoth' });
-      const scanned = code?.data?.trim();
-      if (scanned) {
-        if (isAcceptedPairingQr(scanned, acceptedPrefixes)) {
-          onValue(scanned);
-          if (status) {
-            status.textContent = 'QR code scanned.';
-            status.style.color = '';
-          }
-          stop();
-          return;
-        }
-        if (status) {
-          status.textContent = 'That QR is not a supported pairing URI.';
-          status.style.color = '#d04848';
-        }
+  camera = start(video, text => {
+    const scanned = text.trim();
+    if (!scanned) return;
+    if (!isAcceptedPairingQr(scanned, acceptedPrefixes)) {
+      if (status) {
+        status.textContent = 'That QR is not a supported pairing URI.';
+        status.style.color = '#d04848';
       }
+      return;
     }
-    frame = requestAnimationFrame(tick);
-  };
-  frame = requestAnimationFrame(tick);
+    stop();
+    onValue(scanned);
+    if (status) {
+      status.textContent = 'QR code scanned.';
+      status.style.color = '';
+    }
+  }, {
+    wasm: typeof __SIGNET_QR_WASM__ === 'string'
+      ? Uint8Array.from(atob(__SIGNET_QR_WASM__), c => c.charCodeAt(0))
+      : undefined,
+    onError: () => {
+      stop();
+      if (status) {
+        status.textContent = 'Camera unavailable. Paste the pairing URI instead.';
+        status.style.color = '#d04848';
+      }
+    },
+  });
 
   return { stop };
 }

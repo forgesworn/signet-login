@@ -29,7 +29,7 @@
   "scripts": {
     "clean": "rm -rf dist",
     "build": "npm run clean && tsc && npm run build:iife",
-    "build:iife": "esbuild src/signet-login.ts --bundle --format=iife --global-name=__SignetLoginIIFE --outfile=dist/signet-login.iife.js --minify --target=es2020 --footer:js='Object.assign((globalThis.Signet||={}),__SignetLoginIIFE);'",
+    "build:iife": "node tools/build-iife.mjs",
     "check:consumer-compatibility": "node tools/check-consumer-compatibility.mjs",
     "check:consumer-compatibility:dry-run": "node tools/check-consumer-compatibility.mjs --dry-run",
     "typecheck": "tsc --noEmit",
@@ -37,10 +37,9 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@forgesworn/qr": "0.3.19",
+    "@forgesworn/qr": "0.3.20",
     "@noble/curves": "^2.5.0",
     "@noble/hashes": "^2.5.0",
-    "jsqr": "^1.4.0",
     "nostr-tools": "^2.25.2",
     "signet-verify": "^0.7.4"
   },
@@ -51,7 +50,8 @@
     "signet-protocol": "^1.6.0",
     "typescript": "^5.7.0",
     "vitest": "^5.1.2",
-    "ws": "^8.21.0"
+    "ws": "^8.21.0",
+    "jsqr": "^1.4.0"
   },
   "keywords": [
     "nostr",

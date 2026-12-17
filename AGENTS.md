@@ -42,7 +42,7 @@ and commit `dist/` after any source change.
 
 - British English in prose and comments.
 - No third-party runtime dependencies beyond `@noble/curves`,
-  `@noble/hashes`, `nostr-tools`, `@forgesworn/qr` (QR encoder), `jsqr`, and
+  `@noble/hashes`, `nostr-tools`, `@forgesworn/qr` (QR generation and camera), and
   `signet-verify`
   (imported at runtime for the freshness window, default relay and
   cross-device auth wait).
