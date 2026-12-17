@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.25.0 (2026-12-17)
+
+### Features
+
+- scan bunker codes with the ForgeSworn camera worker
+
+
+
 ## 0.24.1 (2026-12-16)
 
 ### Bug Fixes
