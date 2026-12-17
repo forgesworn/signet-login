@@ -729,7 +729,7 @@ Nothing changes in how you verify signatures or display identity.
 
 ## Bundle size
 
-The ESM entry is approx **5.9 KB gzipped** before bundling dependencies. The standalone IIFE is approx **114.7 KB gzipped** because it includes NIP-46, Signet QR/relay support, and camera QR decoding. A future split-bundle could lazy-load advanced signer paths for smaller first-load pages.
+The standalone IIFE includes the camera worker and the Rust WebAssembly reader so hosts can serve it as a single file. ESM consumers can serve the package's WASM asset alongside their bundle.
 
 ## Browser support
 
@@ -773,3 +773,11 @@ MIT
 - [signet-verify](https://github.com/forgesworn/signet-verify) — age verification + cross-device auth primitives
 - [bark](https://github.com/forgesworn/bark) — NIP-07 browser extension that signs via NIP-46 to Heartwood
 - [Heartwood](https://github.com/forgesworn/heartwood) — self-hosted signing appliance
+
+### Pairing camera
+
+The optional scanner needs HTTPS or localhost and `worker-src blob:`.
+The standalone script embeds the QR WASM. Module consumers should serve
+the package's `qr.wasm` asset. Allow `'wasm-unsafe-eval'` in `script-src`
+for WASM or use the automatic TypeScript fallback. The scanner reads
+locally and accepts only the pairing URI expected by the current step.
