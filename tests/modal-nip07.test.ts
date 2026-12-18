@@ -89,6 +89,23 @@ describe('NIP-07 modal flow', () => {
     expect(signEvent).toHaveBeenCalledOnce();
   });
 
+  it('explains how to review a blocked site without asking the user to trust it', async () => {
+    vi.useFakeTimers();
+    window.nostr = {
+      getPublicKey: async () => { throw new Error('Request denied by policy.'); },
+      signEvent: vi.fn(),
+    };
+    const pending = login({ appName: 'Test', preferredMethod: 'nip07', theme: 'dark', persist: false });
+    await vi.advanceTimersByTimeAsync(3000);
+    const dialog = document.querySelector('dialog');
+    expect(dialog?.textContent).toContain('Signing Policies');
+    expect(dialog?.textContent).toContain('Ask');
+    expect(dialog?.textContent).not.toContain('Trust Site');
+    expect(window.nostr.signEvent).not.toHaveBeenCalled();
+    cancelNip07Flow();
+    await expect(pending).resolves.toBeNull();
+  });
+
   it('times out while waiting for an extension public key', async () => {
     vi.useFakeTimers();
     window.nostr = {
@@ -105,6 +122,9 @@ describe('NIP-07 modal flow', () => {
     });
     await settleMicrotasks();
     expect(document.querySelector('h2')?.textContent).toBe('Waiting for your extension');
+    expect(document.querySelector('dialog')?.textContent).toContain('Allow Once');
+    expect(document.querySelector('dialog')?.textContent).toContain('Trust Site');
+    expect(document.querySelector('dialog')?.textContent).toContain('future');
 
     await vi.advanceTimersByTimeAsync(5_000);
     expect(document.querySelector('#signet-login-nip07-elapsed')?.textContent)

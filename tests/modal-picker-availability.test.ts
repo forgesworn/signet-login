@@ -54,6 +54,9 @@ describe('picker extension availability', () => {
     await open({ methods: ['nip07'], challenge: 'ab'.repeat(32) });
     const dialog = document.querySelector('dialog');
     expect(button('nip07')).toBeNull();
+    expect(dialog?.textContent).toContain('Enable');
+    expect(dialog?.textContent).toContain('Site rules');
+    expect(dialog?.textContent).toContain('Ask');
 
     const nostr = provider();
     window.nostr = nostr;
@@ -61,6 +64,7 @@ describe('picker extension availability', () => {
 
     expect(document.querySelector('dialog')).toBe(dialog);
     expect(button('nip07')).not.toBeNull();
+    expect(dialog?.textContent).not.toContain('Site rules');
     expect(nostr.getPublicKey).not.toHaveBeenCalled();
     expect(nostr.signEvent).not.toHaveBeenCalled();
     button('nip07')!.click();
@@ -74,8 +78,24 @@ describe('picker extension availability', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('keeps an extension-only login open until enabled and explicitly chosen', async () => {
+    await open({ preferredMethod: 'nip07' });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(document.querySelector('dialog')?.textContent).toContain('Enable');
+    expect(button('bunker')).toBeNull();
+    const nostr = provider();
+    window.nostr = nostr;
+    window.dispatchEvent(new Event('focus'));
+    expect(nostr.getPublicKey).not.toHaveBeenCalled();
+    button('nip07')!.click();
+    expect((await pending)?.method).toBe('nip07');
+  });
+
   it('ignores an incomplete provider and removes a provider that disappears', async () => {
     await open({ methods: ['nip07'] });
+    window.nostr = { signEvent: provider().signEvent } as NonNullable<typeof window.nostr>;
+    await vi.advanceTimersByTimeAsync(250);
+    expect(button('nip07')).toBeNull();
     window.nostr = { getPublicKey: async () => '11'.repeat(32) } as NonNullable<typeof window.nostr>;
     await vi.advanceTimersByTimeAsync(250);
     expect(button('nip07')).toBeNull();
@@ -86,6 +106,17 @@ describe('picker extension availability', () => {
     delete window.nostr;
     await vi.advanceTimersByTimeAsync(250);
     expect(button('nip07')).toBeNull();
+  });
+
+  it('reveals a late extension under Advanced when its help is open', async () => {
+    await open({ methods: ['bunker', 'nip07'], advancedMethods: ['nip07'] });
+    const help = document.querySelector('details')!;
+    expect(help.open).toBe(false);
+    help.open = true;
+    window.nostr = provider();
+    window.dispatchEvent(new Event('focus'));
+    expect(button('nip07')).not.toBeNull();
+    expect(window.nostr.getPublicKey).not.toHaveBeenCalled();
   });
 
   it('preserves Advanced, keyboard focus and the gamepad selection when a provider arrives', async () => {
@@ -158,6 +189,7 @@ describe('picker extension availability', () => {
 
   it('honours configured methods without starting an extension observer', async () => {
     await open({ methods: ['bunker'], advancedMethods: [] });
+    expect(document.querySelector('dialog')?.textContent).not.toContain('Bark');
     expect(vi.getTimerCount()).toBe(0);
     window.nostr = provider();
     window.dispatchEvent(new Event('focus'));
