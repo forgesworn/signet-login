@@ -173,6 +173,8 @@ await Signet.login({
 });
 ```
 
+When `nip07` is configured and no signer is visible, open **Browser extension missing?** in the picker. With `preferredMethod: 'nip07'`, the help opens automatically. In Chrome, open Bark on the current tab and choose **Enable** if offered. The picker detects the extension without a refresh. Select **Browser extension** to request access. Detection alone never requests a key or signature.
+
 `signetAppOrigin` defaults to `https://mysignet.app`. If your integration should launch Signet Lite specifically, pass `signetAppOrigin: 'https://lite.mysignet.app'`.
 
 `mode` controls how the Sign in with Signet method delivers its result:

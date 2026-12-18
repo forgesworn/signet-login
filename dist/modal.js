@@ -407,7 +407,7 @@ async function startCameraQrScanner(input) {
 // Titles below are the desktop/unknown presentation. On a phone, the remote
 // option is reworded to "Use another device" (see resolveMethodMeta).
 const METHOD_META = {
-    nip07: { icon: '🌐', title: 'Browser extension', hint: 'bark, Alby, nos2x' },
+    nip07: { icon: '🌐', title: 'Browser extension', hint: 'Bark, Alby, nos2x' },
     amber: { icon: '🤖', title: 'Android signer app', hint: 'Cambium, Amber or any NIP-55 signer' },
     cambium: { icon: '🔑', title: 'Cambium', hint: 'Open Cambium on this device' },
     'local-signet': { icon: '🪪', title: 'Use this device', hint: 'Open Signet here' },
@@ -458,9 +458,10 @@ function routePickerChoice(choice) {
         return 'qr';
     return choice;
 }
+const siteRuleHelp = 'In Bark, open Signing Policies → Site rules and choose Ask for this site.';
 function isMethodAvailable(method) {
     if (method === 'nip07')
-        return hasNip07();
+        return hasNip07() && typeof window.nostr?.getPublicKey === 'function';
     if (method === 'amber' || method === 'cambium')
         return isAndroid();
     return true;
@@ -517,9 +518,17 @@ function renderPicker(refs, opts, aborted) {
             const advancedToggle = advancedMethods.length > 0 && !showAdvanced
                 ? `<button data-action="advanced" style="${buttonStyle(dark)}justify-content:center;text-align:center;">Advanced</button>`
                 : '';
-            const empty = availableMethods.length === 0
+            const missingExtension = opts.methods.includes('nip07') && !availableMethods.includes('nip07');
+            const empty = availableMethods.length === 0 && !missingExtension
                 ? `<p style="margin:0 0 12px;color:${muted};font-size:0.85rem;">No configured sign-in methods are available on this device.</p>`
                 : '';
+            const extensionHelp = missingExtension ? `
+        <details${availableMethods.length === 0 ? ' open' : ''} style="margin:8px 0;font-size:0.9rem;line-height:1.5;text-align:left;">
+          <summary style="cursor:pointer;">Browser extension missing?</summary>
+          <p style="margin:8px 0;">Open your signer from the browser toolbar and allow access to this site. In Bark, choose <strong>Enable</strong> if shown.</p>
+          <p style="margin:8px 0;">Using Privacy mode? ${siteRuleHelp}</p>
+          <p style="margin:8px 0 0;">Keep this window open. Choose <strong>Browser extension</strong> when it appears.</p>
+        </details>` : '';
             refs.screen.innerHTML = `
         <h2 style="margin:0 0 8px;font-size:1.3rem;">Sign in to ${escapeHtml(opts.appName)}</h2>
         <p style="margin:0 0 24px;color:${muted};font-size:0.9rem;">Choose how you want to sign in. Your keys never leave your control.</p>
@@ -528,6 +537,7 @@ function renderPicker(refs, opts, aborted) {
           ${primaryHtml}
           ${advancedToggle}
           ${advancedHtml}
+          ${extensionHelp}
         </div>
         <button data-choice="cancel" style="background:transparent;color:${dark ? '#e0e0e0' : '#1a1a2e'};border:1px solid ${dark ? '#3a3a4e' : '#d0d0d0'};border-radius:8px;padding:12px;cursor:pointer;font-size:0.95rem;width:100%;margin-top:12px;text-align:center;">Cancel</button>
       `;
@@ -544,6 +554,9 @@ function renderPicker(refs, opts, aborted) {
             const next = opts.methods.filter(isMethodAvailable);
             if (next.length === availableMethods.length && next.every((method, index) => method === availableMethods[index]))
                 return;
+            if (next.includes('nip07') && advancedSet.has('nip07') && refs.screen.querySelector('details[open]')) {
+                advancedOpen = true;
+            }
             availableMethods = next;
             paint();
         };
@@ -596,13 +609,12 @@ async function waitForNip07Operation(operation, cancelled, timeoutMs, phase) {
  */
 async function runNip07Flow(refs, opts, aborted) {
     const dark = isDarkMode(opts.theme);
-    const muted = dark ? '#888' : '#666';
     const fg = dark ? '#e0e0e0' : '#1a1a2e';
     refs.screen.innerHTML = `
     <h2 style="margin:0 0 8px;font-size:1.2rem;">Waiting for your extension</h2>
-    <p style="margin:0 0 20px;color:${muted};font-size:0.85rem;">Approve the sign-in prompt in bark, Alby, nos2x, Ditto, or whichever NIP-07 extension you use. Some extensions ask once to connect and again to sign the login proof.</p>
+    <p style="margin:0 0 20px;font-size:0.9rem;line-height:1.5;">Check the site address in your extension. You may be asked to share your public key and then sign in. In Bark, <strong>Allow Once</strong> approves one request. <strong>Trust Site</strong> also allows future requests, including signing and decryption.</p>
     <div style="display:flex;align-items:center;justify-content:center;gap:14px;margin:0 0 24px;color:${fg};">
-      <div style="width:28px;height:28px;border:3px solid ${dark ? '#3a3a4e' : '#d0d0d0'};border-top-color:#5b6dff;border-radius:50%;animation:signet-login-spin 0.9s linear infinite;"></div>
+      <div id="signet-login-nip07-spinner" style="width:28px;height:28px;border:3px solid ${dark ? '#3a3a4e' : '#d0d0d0'};border-top-color:#5b6dff;border-radius:50%;animation:signet-login-spin 0.9s linear infinite;"></div>
       <span id="signet-login-nip07-elapsed" style="font-variant-numeric:tabular-nums;font-size:0.95rem;">Connecting…</span>
     </div>
     <div style="display:flex;gap:8px;justify-content:space-between;">
@@ -674,8 +686,23 @@ async function runNip07Flow(refs, opts, aborted) {
     catch (err) {
         // Stop the elapsed-time ticker first, or its next tick overwrites the error.
         window.clearInterval(ticker);
+        const message = err instanceof Error ? err.message : String(err);
+        refs.screen.querySelector('#signet-login-nip07-spinner')?.remove();
+        refs.screen.querySelector('h2').textContent = 'Sign-in did not complete';
+        const hint = refs.screen.querySelector('p');
+        hint.textContent = 'Check your extension and site permissions before trying again.';
+        if (message === 'Request denied by policy.') {
+            // Leave time to review the rule. Never retry signing on a settings change.
+            hint.textContent = siteRuleHelp;
+            if (elapsedEl)
+                elapsedEl.textContent = 'Your extension blocked this request. Go back to try again.';
+            await cancelled;
+            return null;
+        }
+        if (message === 'Request denied by user.')
+            hint.textContent = 'You can try again when you’re ready.';
         if (elapsedEl) {
-            elapsedEl.textContent = `✗ ${err instanceof Error ? err.message : String(err)}`;
+            elapsedEl.textContent = `✗ ${message}`;
             elapsedEl.style.color = '#d04848';
         }
         // Keep the modal up so user sees the error; resolve null after a beat
@@ -1684,9 +1711,16 @@ async function runLoginModal(opts) {
     refs.dialog.addEventListener('click', cancelClick, true);
     try {
         while (true) {
-            const choice = resolved.preferredMethod
-                ? resolved.preferredMethod
-                : await renderPicker(refs, resolved, aborted);
+            let choice;
+            if (!resolved.preferredMethod)
+                choice = await renderPicker(refs, resolved, aborted);
+            else if (resolved.preferredMethod === 'nip07' && !isMethodAvailable('nip07')) {
+                // A direct extension login gets the same late discovery as the picker,
+                // without offering another method or signing on detection.
+                choice = await renderPicker(refs, { ...resolved, methods: ['nip07'] }, aborted);
+            }
+            else
+                choice = resolved.preferredMethod;
             const routeChoice = choice === null ? null : routePickerChoice(choice);
             if (resolved.storage?.required && routeChoice === 'nsec')
                 throw new Error('required-storage-nsec-is-memory-only');
