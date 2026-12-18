@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.25.1 (2026-12-18)
+
+### Bug Fixes
+
+- guide browser signer access and detect late extensions (modal)
+
+
+
 ## 0.25.0 (2026-12-17)
 
 ### Features
