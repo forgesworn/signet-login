@@ -37,7 +37,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@forgesworn/qr": "0.3.20",
+    "@forgesworn/qr": "0.3.22",
     "@noble/curves": "^2.5.0",
     "@noble/hashes": "^2.5.0",
     "nostr-tools": "^2.25.2",
